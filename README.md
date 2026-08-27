@@ -48,7 +48,9 @@ is a wasted minute.
 2. **Extract it.** On Windows, right-click the ZIP → *Extract All*. Do not run anything from inside
    the ZIP preview window — Windows opens it like a folder, but the scripts cannot find each other
    in there.
-3. Open the extracted folder. The seven scripts and this README should all be sitting in it.
+3. Open the extracted folder. Windows usually nests it — you will likely find
+   `probe-scripts-main` inside another `probe-scripts-main`. The inner one is the real folder; the
+   seven scripts and this README are all sitting in it.
 
 **Or, if you have git:**
 
@@ -60,9 +62,24 @@ cd probe-scripts
 Cloning has one small advantage: `git log` then shows you what changed and when, which is one more
 way to check that this is what it claims to be.
 
-> **If Windows warns you** that the file came from the internet, that is SmartScreen reacting to a
-> downloaded script, not to anything specific about this one. You can also read every line first —
-> see the table above — and that is the intended way to decide.
+### Windows will warn you, and here is exactly what it says
+
+Double-clicking `devproven.cmd` after a download opens **Open File - Security Warning**:
+
+> The publisher could not be verified. Are you sure you want to run this software?
+> **Publisher:** Unknown Publisher · **Type:** Windows Command Script
+> This file does not have a valid digital signature that verifies its publisher. You should only run
+> software from publishers you trust.
+
+Click **Run**.
+
+That dialog appears for *every* unsigned script downloaded from the internet; it is not Windows
+detecting anything about this one in particular. "Unknown Publisher" means precisely that nobody
+paid for a code-signing certificate — not that the file was found suspicious.
+
+Which is a fair warning, and the honest answer to it is not "trust me". It is that this is 800-odd
+lines of readable text, the table above says which file does what, and the one that touches your
+history is `export.*`. Read it, or paste it into an AI and ask. Then decide.
 
 ## Running it
 
