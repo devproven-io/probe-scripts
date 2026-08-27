@@ -48,7 +48,7 @@ is a wasted minute.
 2. **Extract it.** On Windows, right-click the ZIP → *Extract All*. Do not run anything from inside
    the ZIP preview window — Windows opens it like a folder, but the scripts cannot find each other
    in there.
-3. Open the extracted folder. All eight files should be sitting together.
+3. Open the extracted folder. The seven scripts and this README should all be sitting in it.
 
 **Or, if you have git:**
 
