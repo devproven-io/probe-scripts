@@ -1,0 +1,120 @@
+# DevProven probe scripts
+
+Three scripts that read your local git history and print a small text document about
+**your own** commits: which file types, how many lines, over which months.
+
+I am building a tool that shows what a developer has actually worked on, derived from real
+repositories rather than from a CV. To know whether it works on real code I need samples from real
+repositories — ideally one you are paid to work in, because that is where the interesting history
+lives and where the hard questions are.
+
+**You are reading this because I asked you personally.** If the answer is no, please read
+[the last section](#and-if-the-answer-is-no) — a no is genuinely as useful to me as a yes.
+
+---
+
+## What these scripts do, and what they will not do
+
+- **They write no file.** The result is printed and copied to your clipboard. You decide whether to
+  send it.
+- **They open no network connection** and send nothing anywhere. There is no upload, no telemetry,
+  no "phone home". `grep` for `curl`, `Invoke-WebRequest`, `Out-File` — there are none.
+- **They do not modify your repository.** `git status` is identical before and after.
+- **They never emit** source code, file paths, file names, commit messages, or other people's email
+  addresses.
+
+Those are claims, and you should not take them on trust. The scripts are written to be read:
+
+| File | Lines | What it is |
+|---|---:|---|
+| `devproven.cmd` | 21 | Windows launcher. Double-click target. Starts `devproven.ps1`. |
+| `devproven.ps1` / `devproven.sh` | 177 / 165 | Asks which repository, shows the addresses found, runs the other two. No measurement of its own. |
+| `recon.ps1` / `recon.sh` | 125 / 75 | Lists the commit addresses in the repository, so you can pick yours. |
+| `export.ps1` / `export.sh` | 254 / 186 | **The one that reads your history.** If you only read one, read this. |
+
+Roughly a third of every file is comments explaining *why* a line is the way it is, including the
+traps that were measured and the mistakes that were fixed. Reading them, or pasting them into an AI
+and asking "what does this actually do", is an expected step — not a sign of distrust.
+
+## Running it
+
+Clone or download this repository, then:
+
+**Windows** — double-click `devproven.cmd`.
+
+**macOS / Linux**
+
+```sh
+sh devproven.sh
+```
+
+It asks two questions:
+
+```
+Which repository should I read?
+> paste the folder and press Enter
+
+Addresses in this repository's history. The ones that are not yours belong
+to your colleagues; only the one you pick is ever sent.
+  1)    280 commits  your.address@example.com
+  2)     22 commits  a.colleague@example.com
+> type the number of your row and press Enter
+```
+
+Then it runs for a few seconds — up to about half a minute on a large repository on Windows, which
+is process startup, not network — and prints the result. The result is also on your clipboard.
+
+You never have to `cd` anywhere; the script asks for the path.
+
+## What comes out, and what to check before sending it
+
+The document contains commit hashes, dates, and line counts per file type per month, plus the
+address you picked and the domain of the repository's `origin` remote.
+
+It does **not** contain source code, paths, file names, commit messages, or your colleagues'
+addresses — their addresses appear in the menu on screen so you can find yours, and go no further.
+
+Two lines can identify your employer: `remote_domain=` and your own address in the `[emails]`
+block. **You may delete both.** The numbers are still useful to me without them.
+
+One clarification, offered because it is real: a "file type" is whatever follows the last dot, up to
+16 characters. A file named `.env.prod_db_key` therefore appears as type `prod_db_key`. Ordinary
+extensions (`ts`, `cs`, `md`) carry nothing else.
+
+## If something goes wrong
+
+The scripts stop with a message and exit; they never produce half a document.
+
+| Message | What it means |
+|---|---|
+| `recon.* and export.* must sit in the same folder` | The files were separated, or one is still named `.txt`. |
+| `fatal: not a git repository` | The folder you gave is not a working copy. git searches parent directories too, so this is not a "wrong subfolder" problem. A ZIP download is not a clone — it has no `.git`. On Windows `.git` is hidden, and a folder named `.github` is a different thing entirely (it is repository *content*). |
+| `not a work tree (are you inside .git?)` | You gave the `.git` directory. Give the folder that **contains** it. |
+| `this repository has no commits` | No history to read. This happens if `git init` was run on a folder of files. |
+| `an address may not contain a line break` | The address was pasted with a stray newline. |
+| The window closes instantly | Tell me. That is my bug, not yours. |
+
+Exit codes: **2** = the address was not accepted, **3** = the repository could not be read.
+
+## And if the answer is no
+
+If you cannot or would rather not run this on a work repository, **that is as valuable an answer as
+running it** — arguably more so, because it is the thing I am actually trying to find out.
+
+If you are willing, tell me only which it is: does a rule or policy prevent it, or is it your own
+judgement? And if it is a rule — do you know who would be able to approve it, and how something like
+Copilot or another tool was approved for that same repository?
+
+You do not owe me a justification. I ask because the answer changes what I build next.
+
+---
+
+## Provenance
+
+These scripts are developed in a private repository and copied here; this repository is the
+distribution point, not the source of truth. The commit history here shows what changed and when,
+including security fixes — most recently a check that rejects an address containing a line break,
+which could otherwise cause the export to attribute colleagues' commits to you.
+
+Provided as-is, for the purpose described above. If you find a problem, please tell me rather than
+working around it.

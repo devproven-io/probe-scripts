@@ -1,0 +1,8 @@
+# Line endings are not cosmetic here. A checkout on Windows with core.autocrlf=true
+# would rewrite the shell scripts to CRLF, and `#!/bin/sh\r` is not an interpreter
+# that exists — the first macOS or Linux recipient would get "bad interpreter" and
+# would reasonably conclude the scripts are broken. Pin every file explicitly.
+*.sh   text eol=lf
+*.ps1  text eol=crlf
+*.cmd  text eol=crlf
+*.md   text eol=lf
