@@ -36,9 +36,37 @@ Roughly a third of every file is comments explaining *why* a line is the way it 
 traps that were measured and the mistakes that were fixed. Reading them, or pasting them into an AI
 and asking "what does this actually do", is an expected step — not a sign of distrust.
 
+## Getting the files
+
+**You need all of them, in one folder.** They call each other by name from wherever they sit, so a
+single file downloaded on its own will not work — it will tell you so rather than misbehave, but it
+is a wasted minute.
+
+**Easiest: download everything as a ZIP.**
+
+1. Click the green **Code** button at the top of this page → **Download ZIP**.
+2. **Extract it.** On Windows, right-click the ZIP → *Extract All*. Do not run anything from inside
+   the ZIP preview window — Windows opens it like a folder, but the scripts cannot find each other
+   in there.
+3. Open the extracted folder. All eight files should be sitting together.
+
+**Or, if you have git:**
+
+```sh
+git clone https://github.com/devproven-io/probe-scripts.git
+cd probe-scripts
+```
+
+Cloning has one small advantage: `git log` then shows you what changed and when, which is one more
+way to check that this is what it claims to be.
+
+> **If Windows warns you** that the file came from the internet, that is SmartScreen reacting to a
+> downloaded script, not to anything specific about this one. You can also read every line first —
+> see the table above — and that is the intended way to decide.
+
 ## Running it
 
-Clone or download this repository, then:
+From the extracted folder:
 
 **Windows** — double-click `devproven.cmd`.
 
