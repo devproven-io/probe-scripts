@@ -28,9 +28,9 @@ Those are claims, and you should not take them on trust. The scripts are written
 | File | Lines | What it is |
 |---|---:|---|
 | `devproven.cmd` | 21 | Windows launcher. Double-click target. Starts `devproven.ps1`. |
-| `devproven.ps1` / `devproven.sh` | 177 / 165 | Asks which repository, shows the addresses found, runs the other two. No measurement of its own. |
+| `devproven.ps1` / `devproven.sh` | 231 / 238 | Asks which repository, shows the addresses found, runs the other two. No measurement of its own. |
 | `recon.ps1` / `recon.sh` | 125 / 75 | Lists the commit addresses in the repository, so you can pick yours. |
-| `export.ps1` / `export.sh` | 254 / 186 | **The one that reads your history.** If you only read one, read this. |
+| `export.ps1` / `export.sh` | 312 / 271 | **The one that reads your history.** If you only read one, read this. |
 
 Roughly a third of every file is comments explaining *why* a line is the way it is, including the
 traps that were measured and the mistakes that were fixed. Reading them, or pasting them into an AI
@@ -77,9 +77,10 @@ That dialog appears for *every* unsigned script downloaded from the internet; it
 detecting anything about this one in particular. "Unknown Publisher" means precisely that nobody
 paid for a code-signing certificate — not that the file was found suspicious.
 
-Which is a fair warning, and the honest answer to it is not "trust me". It is that this is 800-odd
-lines of readable text, the table above says which file does what, and the one that touches your
-history is `export.*`. Read it, or paste it into an AI and ask. Then decide.
+Which is a fair warning, and the honest answer to it is not "trust me". It is that this is
+1 200-odd lines of readable text — half of it comments — the table above says which file does
+what, and the one that touches your history is `export.*`. Read it, or paste it into an AI and
+ask. Then decide.
 
 ## Running it
 
@@ -100,11 +101,21 @@ Which repository should I read?
 > paste the folder and press Enter
 
 Addresses in this repository's history. The ones that are not yours belong
-to your colleagues; only the one you pick is ever sent.
+to your colleagues; only the ones you pick are ever sent.
   1)    280 commits  your.address@example.com
-  2)     22 commits  a.colleague@example.com
+  2)     22 commits  your.other.address@example.com
+  3)     94 commits  a.colleague@example.com
 > type the number of your row and press Enter
 ```
+
+**If more than one of those addresses is yours, name them all**: `1,2` or `1 2`. People change
+employer, laptop or `git config` mid-project, and one repository often holds two or three of
+their addresses. You get **one** document either way: each address gets its own line in the
+`[emails]` block, and everything else is the combined history with each commit counted once.
+Running the script twice and sending two documents does not work as well — the counts in them
+cannot be added up by the person reading them.
+
+Pick only addresses that are **yours**. One that belongs to a colleague would claim their work.
 
 Then it runs for a few seconds — up to about half a minute on a large repository on Windows, which
 is process startup, not network — and prints the result. The result is also on your clipboard.
@@ -137,6 +148,10 @@ The scripts stop with a message and exit; they never produce half a document.
 | `not a work tree (are you inside .git?)` | You gave the `.git` directory. Give the folder that **contains** it. |
 | `this repository has no commits` | No history to read. This happens if `git init` was run on a folder of files. |
 | `an address may not contain a line break` | The address was pasted with a stray newline. |
+| `an address may not contain a space or tab` | Same cause: something invisible came along with the paste. |
+| `an address may not contain a shell or glob character` | The address holds one of `* ? [ ] / \\ ` $ ; \| & ( ) { }`. A real address does not, and these characters can make a shell substitute something else in its place. |
+| `an address may not start with a dash` | A leading `-` would be read as a command-line option rather than a value. |
+| `--email was given but names no address` | The flag was passed with an empty value. |
 | The window closes instantly | Tell me. That is my bug, not yours. |
 
 Exit codes: **2** = the address was not accepted, **3** = the repository could not be read.
@@ -158,8 +173,12 @@ You do not owe me a justification. I ask because the answer changes what I build
 
 These scripts are developed in a private repository and copied here; this repository is the
 distribution point, not the source of truth. The commit history here shows what changed and when,
-including security fixes — most recently a check that rejects an address containing a line break,
-which could otherwise cause the export to attribute colleagues' commits to you.
+including security fixes. Most recently (2026-08-31): support for several of your own addresses
+in one document, and — found while adding it — a fix for an address containing a `*` or `/`
+being expanded by the shell into **file names from your working directory**, which would then
+have appeared in a document that promises it never emits file names. Before that, a check
+rejecting an address containing a line break, which could otherwise have attributed colleagues'
+commits to you.
 
 Provided as-is, for the purpose described above. If you find a problem, please tell me rather than
 working around it.

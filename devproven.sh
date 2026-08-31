@@ -2,6 +2,9 @@
 # devproven - runs the other two scripts for you, so you do not have to.
 #   Usage:  sh devproven.sh                                  (asks what it needs)
 #           sh devproven.sh --repo <path> --email <you@example.com>
+#           sh devproven.sh --repo <path> --email <you@work.com,you@home.com>
+# Several addresses of YOUR OWN produce one document; --email may also be
+# repeated. At the prompt, answer 1 or 1,3 - the numbers you recognise as you.
 #           sh devproven.sh --repo <path> --list             (just show addresses)
 # Run it from ANYWHERE; it asks which repository to read, so you never have to cd.
 #
@@ -11,7 +14,12 @@
 #
 # It puts the result on your clipboard so you can paste it into a reply. It
 # writes no file, opens no connection, and sends nothing anywhere.
-set -eu
+# -f as well as -eu. EMAILS is expanded UNQUOTED below (POSIX sh has no
+# arrays), and unquoted expansion globs as well as splits. The addresses that
+# come out of the menu are repository metadata, so a repo could carry an
+# author ident of `*@corp.com` and turn the reader's own file names into
+# [emails] rows. export.sh carries the same line for the same reason.
+set -euf
 
 # The other two live beside this file, wherever you put it. Resolved absolutely,
 # because the next thing this script does is change directory.
@@ -29,15 +37,38 @@ fail() { for l in "$@"; do echo "$l" >&2; done; exit 3; }
   "  Looked in: $HERE" \
   "  Put all three files together, then run this one again."
 
-REPO=''; EMAIL=''; LIST=0; CLIP=1
+# EMAILS is a space-separated list. That is safe BECAUSE the grammar below
+# rejects every whitespace character, so no address can split into two words;
+# and a comma is rejected too, which is what makes it usable as a separator on
+# --email. One value or several is the same code path from here down.
+# GAVE_EMAIL records that --email was USED, which is not the same as EMAILS
+# being non-empty: --email '' and --email ',' both parse to nothing. Without
+# this the wrapper treated an explicit empty value as "no address given" and
+# fell through to the menu - a silent repair of a malformed argument, the same
+# failure shape as a newline surviving the grammar check.
+REPO=''; EMAILS=''; GAVE_EMAIL=0; LIST=0; CLIP=1
 while [ $# -gt 0 ]; do
   case $1 in
     --repo)  [ $# -ge 2 ] || fail "devproven.sh: --repo needs a path."; REPO=$2; shift 2 ;;
-    --email) [ $# -ge 2 ] || fail "devproven.sh: --email needs an address."; EMAIL=$2; shift 2 ;;
+    --email) [ $# -ge 2 ] || fail "devproven.sh: --email needs an address."
+             # Checked on the RAW value, BEFORE the comma split and before it
+             # joins the list. EMAILS is space-separated, so unquoted expansion
+             # splits on every IFS character - newline and tab included - which
+             # silently REPAIRED a malformed value: an address with a trailing
+             # newline split into one clean word, passed the grammar, and the
+             # line-break check never saw the newline it exists to catch. An
+             # argument sanitized in transit is invisible to every later check.
+             [ "$(printf '%s' "$2" | wc -l)" -eq 0 ] \
+               || { echo "devproven.sh: an address may not contain a line break." >&2; exit 2; }
+             if printf '%s' "$2" | grep -q '[[:space:]]'; then
+               echo "devproven.sh: an address may not contain a space or tab: $2" >&2; exit 2
+             fi
+             GAVE_EMAIL=1
+             EMAILS="$EMAILS $(printf '%s' "$2" | tr ',' ' ')"; shift 2 ;;
     --list)  LIST=1; shift ;;
     --no-clipboard) CLIP=0; shift ;;
     *) fail "devproven.sh: unknown option: $1" \
-            "  Usage: sh devproven.sh [--repo <path>] [--email <you@example.com>] [--list]" ;;
+            "  Usage: sh devproven.sh [--repo <path>] [--email <a@b.com[,c@d.com]>] [--list]" ;;
   esac
 done
 
@@ -46,7 +77,27 @@ done
 # eaten by the child's argument handling before its own grammar check can run. The
 # only reason that was harmless is that export exposes exactly one parameter -
 # a property of the callee, not a control in this file.
-if [ -n "$EMAIL" ]; then
+# Every address is checked here as well as in export. Checking it HERE is not
+# belt-and-braces: an unchecked value is spliced into a child command line, and
+# a dash-prefixed one is eaten by the child's argument handling before its own
+# grammar check can run.
+# Named by THIS script, not left to export's usage line: the person typed
+# --email here, and being answered by a different file's usage text is how a
+# wrapper turns its own error into someone else's.
+[ "$GAVE_EMAIL" -eq 0 ] || [ -n "$(printf '%s' "$EMAILS" | tr -d '[:space:]')" ] \
+  || { echo "devproven.sh: --email was given but names no address." >&2
+       echo "  Pass one address, or several separated by commas." >&2
+       exit 2; }
+# A FUNCTION, not a straight-line block, because the addresses arrive by two
+# routes and only one of them used to be checked. --email went through the
+# grammar; the menu and the single-address shortcut did not, and those take
+# their values from recon output - i.e. from repository metadata, which the
+# owner of a repository controls. The wrapper's own comment already explained
+# why the child cannot be trusted to check first (a dash-prefixed value is
+# eaten by the parameter binder before export's grammar runs), and then left
+# the two untrusted routes unguarded.
+check_addrs() {
+  for ADDR in $EMAILS; do
 # ONE LINE, checked before the grammar: `grep -E` is LINE-ORIENTED and succeeds if
 # ANY line matches, so `^...$` does not mean "the whole value". Measured: an
 # address with a trailing newline passed this check and reached
@@ -54,14 +105,22 @@ if [ -n "$EMAIL" ]; then
 # colleagues' hashes and dates on stdout, and an [emails] row claiming their work,
 # at exit 0. wc -l counts newlines in the value itself, so leading, trailing and
 # embedded are all caught. Tabs and spaces the grammar below already rejects.
-  [ "$(printf '%s' "$EMAIL" | wc -l)" -eq 0 ] \
+  [ "$(printf '%s' "$ADDR" | wc -l)" -eq 0 ] \
     || { echo "devproven.sh: an address may not contain a line break." >&2; exit 2; }
-  printf '%s' "$EMAIL" | grep -qE '^[^[:space:],<>@]+@[^[:space:],<>@]+\.[^[:space:],<>@]+$' \
-    && [ "${#EMAIL}" -le 254 ] \
-    || { echo "devproven.sh: not a plain email address: $EMAIL" >&2
+  printf '%s' "$ADDR" | grep -qE '^[^[:space:],<>@]+@[^[:space:],<>@]+\.[^[:space:],<>@]+$' \
+    && [ "${#ADDR}" -le 254 ] \
+    || { echo "devproven.sh: not a plain email address: $ADDR" >&2
          echo "  Copy it exactly as --list shows it." >&2
          exit 2; }
-fi
+    case $ADDR in
+      -*) echo "devproven.sh: an address may not start with a dash: $ADDR" >&2; exit 2 ;;
+    esac
+    printf '%s' "$ADDR" | LC_ALL=C grep -q '[][*?/\\`$;|&(){}]' \
+      && { echo "devproven.sh: an address may not contain a shell or glob character: $ADDR" >&2
+           exit 2; } || true
+  done
+}
+check_addrs
 
 if [ -z "$REPO" ]; then
   say "Which repository should I read? Paste its folder, or press Enter for this one."
@@ -96,7 +155,7 @@ N=$(printf '%s' "$ADDRS" | grep -c '[^[:space:]]' || true)
 menu() {
   [ "$N" -gt 0 ] || return 0
   say "Addresses in this repository's history. The ones that are not yours belong"
-  say "to your colleagues; only the one you pick is ever sent."
+  say "to your colleagues; only the ones you pick are ever sent."
   printf '%s\n' "$ADDRS" | awk '{ printf "  %d) %6s commits  %s\n", NR, $1, $3 }' >&2
 }
 
@@ -106,27 +165,41 @@ menu() {
 # as "the text you paste back". One rule is auditable; deciding it per line is not.
 [ "$LIST" -eq 0 ] || { [ "$N" -gt 0 ] || fail "devproven.sh: recon found no commit addresses in $REPO."; menu; exit 0; }
 
-if [ -z "$EMAIL" ]; then
+if [ -z "$EMAILS" ]; then
   if [ "$N" -eq 0 ]; then
     fail "devproven.sh: recon found no commit addresses in $REPO."
   elif [ "$N" -eq 1 ]; then
-    EMAIL=$(printf '%s\n' "$ADDRS" | awk 'NR==1{print $3}')
+    EMAILS=$(printf '%s\n' "$ADDRS" | awk 'NR==1{print $3}')
     # Announced, never silent: one address is not a question worth asking, but it
     # is still a choice made on your behalf.
-    say "Only one address in this repository, so I am using it: $EMAIL"
+    say "Only one address in this repository, so I am using it: $EMAILS"
   else
-    say "Which address is yours?"
+    say "Which addresses are yours? One number, or several: 1,3 or 1 3"
     menu
     printf '> ' >&2
     read -r PICK || PICK=''
-    EMAIL=$(printf '%s\n' "$ADDRS" | awk -v k="$PICK" 'NR==k{print $3}')
-    [ -n "$EMAIL" ] || fail "devproven.sh: '$PICK' is not one of the numbers above."
+    # Each number is resolved and checked on its own. A pick of 1,99 must not
+    # quietly report on address 1 alone: the person named something that is not
+    # there, and a document that silently covers less than they asked for is the
+    # failure that survives being pasted into a reply.
+    for K in $(printf '%s' "$PICK" | tr ',' ' '); do
+      A=$(printf '%s\n' "$ADDRS" | awk -v k="$K" 'NR==k{print $3}')
+      [ -n "$A" ] || fail "devproven.sh: '$K' is not one of the numbers above."
+      EMAILS="$EMAILS $A"
+    done
+    [ -n "$EMAILS" ] || fail "devproven.sh: no address chosen."
   fi
 fi
 
+# Checked AGAIN, because EMAILS may have been filled from the menu since the
+# first call. Cheap - it is a grep per address - and it is the only thing
+# standing between repository-controlled metadata and a git argument.
+check_addrs
 # export exits 2 for an address it will not accept. Passing that code through
 # unchanged matters: a wrapper that renames failures is worse than no wrapper.
-DOC=$(sh "$EXPORT" "$EMAIL") || exit $?
+# Unquoted on purpose - EMAILS is a list, and the grammar above guarantees each
+# element is one word. export deduplicates and sorts them.
+DOC=$(sh "$EXPORT" $EMAILS) || exit $?
 
 # The document first, byte for byte what export.sh produced: command substitution
 # strips trailing newlines and export ends with exactly one, so this restores it.

@@ -1,12 +1,15 @@
 param(
   [string]$Repo,
-  [string]$Email,
+  [string[]]$Email,
   [switch]$List,
   [switch]$NoClipboard
 )
 # devproven - runs the other two scripts for you, so you do not have to.
 #   Usage:  pwsh -File devproven.ps1                          (asks what it needs)
 #           pwsh -File devproven.ps1 -Repo <path> -Email <you@example.com>
+#           pwsh -File devproven.ps1 -Repo <path> -Email <you@work.com,you@home.com>
+# Several addresses of YOUR OWN produce one document. At the prompt, answer 1
+# or 1,3 - the numbers you recognise as you.
 #           pwsh -File devproven.ps1 -Repo <path> -List       (just show addresses)
 #   On Windows you can double-click devproven.cmd instead, which runs this.
 # Run it from ANYWHERE; it asks which repository to read, so you never have to cd.
@@ -69,11 +72,48 @@ function Invoke-Probe {
 # `git log -F --author="<you@example.com\n>"` and matched EVERY commit, putting
 # colleagues' hashes on stdout and claiming their work, at exit 0. \z is the only
 # anchor that means end of string.
-if ($Email -and ($Email -notmatch '\A[^\s,<>@]+@[^\s,<>@]+\.[^\s,<>@]+\z' -or $Email.Length -gt 254)) {
-  [Console]::Error.WriteLine("devproven.ps1: not a plain email address: $Email")
-  [Console]::Error.WriteLine("  Copy it exactly as -List shows it.")
+# A comma cannot occur inside an address (the grammar below rejects it), which
+# is exactly what makes it usable as a separator - and PowerShell will not bind
+# the same named parameter twice, so -Email a,b is the form both shells share.
+# Recorded BEFORE the filter below: -Email '' and -Email ',' both reduce to an
+# empty array, and `if (-not $Email)` would then read that as "no address
+# given" and drop into the menu - silently repairing a malformed argument into
+# a different mode. export.sh's twin refuses it, so this one has to as well.
+$gaveEmail = $PSBoundParameters.ContainsKey('Email')
+$Email = [string[]]@($Email | ForEach-Object { $_ -split ',' } | Where-Object { $_ -ne '' })
+if ($gaveEmail -and $Email.Count -eq 0) {
+  [Console]::Error.WriteLine("devproven.ps1: -Email was given but names no address.")
+  [Console]::Error.WriteLine("  Pass one address, or several separated by commas.")
   exit 2
 }
+# A FUNCTION, not a straight-line block, because the addresses arrive by two
+# routes and only one of them used to be checked. -Email went through the
+# grammar; the menu and the single-address shortcut did not, and those take their
+# values from recon output - i.e. from repository metadata, which the owner of a
+# repository controls. The comment above already explained why the child cannot
+# be trusted to check first, and then left the two untrusted routes unguarded: a
+# picked entry of `-Verbose` binds as a common parameter and the document comes
+# out at exit 0 covering fewer addresses than were picked.
+function Test-Addrs([string[]] $list) {
+  foreach ($addr in $list) {
+    if ($addr -notmatch '\A[^\s,<>@]+@[^\s,<>@]+\.[^\s,<>@]+\z' -or $addr.Length -gt 254) {
+      [Console]::Error.WriteLine("devproven.ps1: not a plain email address: $addr")
+      [Console]::Error.WriteLine("  Copy it exactly as -List shows it.")
+      exit 2
+    }
+    # Kept in step with devproven.sh, which must refuse the same values: there the
+    # list is expanded unquoted, so a * or / globs into the reader's file names.
+    if ($addr.StartsWith('-')) {
+      [Console]::Error.WriteLine("devproven.ps1: an address may not start with a dash: $addr")
+      exit 2
+    }
+    if ($addr -match '[\[\]*?/\\`$;|&(){}"'']') {
+      [Console]::Error.WriteLine("devproven.ps1: an address may not contain a shell or glob character: $addr")
+      exit 2
+    }
+  }
+}
+Test-Addrs $Email
 
 if (-not $Repo) {
   Say "Which repository should I read? Paste its folder, or press Enter for this one."
@@ -114,7 +154,7 @@ function Format-Menu {
 
 function Show-Menu {
   Say "Addresses in this repository's history. The ones that are not yours belong"
-  Say "to your colleagues; only the one you pick is ever sent."
+  Say "to your colleagues; only the ones you pick are ever sent."
   foreach ($row in Format-Menu) { Say $row }
 }
 
@@ -132,26 +172,40 @@ if (-not $Email) {
   if ($addrs.Count -eq 0) {
     Stop-Probe @("devproven.ps1: recon found no commit addresses in $Repo.")
   } elseif ($addrs.Count -eq 1) {
-    $Email = $addrs[0][1]
+    $Email = [string[]]@($addrs[0][1])
     # Announced, never silent: one address is not a question worth asking, but it
     # is still a choice made on your behalf.
-    Say "Only one address in this repository, so I am using it: $Email"
+    Say "Only one address in this repository, so I am using it: $($Email[0])"
   } else {
-    Say "Which address is yours?"
+    Say "Which addresses are yours? One number, or several: 1,3 or 1 3"
     Show-Menu
     [Console]::Error.Write('> ')
     $pick = [Console]::In.ReadLine()
-    $n = 0
-    if (-not [int]::TryParse($pick, [ref]$n) -or $n -lt 1 -or $n -gt $addrs.Count) {
-      Stop-Probe @("devproven.ps1: '$pick' is not one of the numbers above.")
+    # Each number is resolved and checked on its own. A pick of 1,99 must not
+    # quietly report on address 1 alone: the person named something that is not
+    # there, and a document that silently covers less than they asked for is the
+    # failure that survives being pasted into a reply.
+    $picked = [System.Collections.Generic.List[string]]::new()
+    foreach ($k in ($pick -split '[,\s]+' | Where-Object { $_ -ne '' })) {
+      $n = 0
+      if (-not [int]::TryParse($k, [ref]$n) -or $n -lt 1 -or $n -gt $addrs.Count) {
+        Stop-Probe @("devproven.ps1: '$k' is not one of the numbers above.")
+      }
+      $picked.Add($addrs[$n - 1][1])
     }
-    $Email = $addrs[$n - 1][1]
+    if ($picked.Count -eq 0) { Stop-Probe @("devproven.ps1: '$pick' is not one of the numbers above.") }
+    $Email = [string[]]@($picked)
   }
 }
 
 # export exits 2 for an address it will not accept. Invoke-Probe passes that code
 # through unchanged: a wrapper that renames failures is worse than no wrapper.
-$doc = Invoke-Probe -Script $export -ProbeArgs @($Email)
+# Checked AGAIN, because $Email may have been filled from the menu since the
+# first call. Cheap, and it is the only thing standing between
+# repository-controlled metadata and a git argument.
+Test-Addrs $Email
+# export deduplicates and sorts the list; this file only forwards it.
+$doc = Invoke-Probe -Script $export -ProbeArgs ([string[]]@($Email))
 # The child hands back one string per line; export ends with exactly one newline.
 $text = ($doc -join "`n") + "`n"
 

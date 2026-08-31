@@ -1,7 +1,11 @@
-param([Parameter(Mandatory = $true)][string]$Email)
+param([Parameter(Mandatory = $true, ValueFromRemainingArguments = $true)][string[]]$Email)
 # devproven export - phase 2. Prints YOUR git metadata as a readable document.
 #   Usage:  pwsh -File export.ps1 you@example.com > devproven-export.txt
+#           pwsh -File export.ps1 you@work.com you@personal.com   (several of YOUR own)
 #          Run it INSIDE the repo you report on, from its root or below.
+# Several addresses produce ONE document: [emails] gets a row each, every other
+# section is their union with each commit counted once. Name only addresses that
+# are yours - a colleague's would claim their work as yours.
 # It writes no file, opens no connection, and sends nothing anywhere. Read the
 # output before you send it to anyone; every line of it is meant to be legible.
 # EMITS: commit hashes, dates, and per-file-type line counts, per month.
@@ -28,9 +32,37 @@ $PSNativeCommandUseErrorActionPreference = $false
 # `git log -F --author="<you@example.com\n>"` and matched EVERY commit, putting
 # colleagues' hashes on stdout and claiming their work, at exit 0. \z is the only
 # anchor that means end of string.
-if ($Email -notmatch '\A[^\s,<>@]+@[^\s,<>@]+\.[^\s,<>@]+\z' -or $Email.Length -gt 254) {
-  [Console]::Error.WriteLine("export.ps1: not a plain email address: $Email"); exit 2
+# EVERY address is checked BEFORE any git command runs. Validating one, walking
+# the history, then rejecting the next would print a partial document about
+# whichever addresses came first - and stdout is defined as "the text you paste
+# back", so half a document is worse than none.
+foreach ($addr in $Email) {
+  if ($addr -notmatch '\A[^\s,<>@]+@[^\s,<>@]+\.[^\s,<>@]+\z' -or $addr.Length -gt 254) {
+    [Console]::Error.WriteLine("export.ps1: not a plain email address: $addr"); exit 2
+  }
+  # Kept in step with export.sh, which must refuse the same values: there the
+  # list is expanded unquoted and a * or / would GLOB into file names on the
+  # document. PowerShell arrays do not glob, so this half is parity and defense
+  # in depth rather than a live hole - but the two files have to produce the
+  # same document from the same input, and that includes refusing the same input.
+  if ($addr.StartsWith('-')) {
+    [Console]::Error.WriteLine("export.ps1: an address may not start with a dash: $addr"); exit 2
+  }
+  if ($addr -match '[\[\]*?/\\`$;|&(){}"'''']') {
+    [Console]::Error.WriteLine("export.ps1: an address may not contain a shell or glob character: $addr"); exit 2
+  }
 }
+# Deduplicated and sorted once, here: [emails] rows are ordered by address
+# ascending (format section 8 rule 5), and naming the same address twice must
+# not make two rows or double a count. Ordinal, never culture-aware - export.sh
+# sorts under LC_ALL=C and the two documents have to match byte for byte.
+# Ordinal in BOTH halves. `Sort-Object -Unique` compares culture-aware even
+# with -CaseSensitive, so it could collapse two addresses that export.sh's
+# `sort -u` (under LC_ALL=C) keeps apart - and then the two files would not
+# produce the same document, which is the one property the parity test pins.
+$seen = [System.Collections.Generic.HashSet[string]]::new([StringComparer]::Ordinal)
+$addrs = [string[]]@($Email | Where-Object { $seen.Add($_) })
+[Array]::Sort($addrs, [StringComparer]::Ordinal)
 $nl = "`n"
 # InvariantCulture is load-bearing: .NET substitutes the CULTURE's time
 # separator for ':', so on a Finnish machine the timestamp would render as
@@ -124,18 +156,29 @@ if (& git config --get-regexp '^remote\..*\.promisor$') {
   $done = if ($done -eq 'full') { 'no_line_counts' } else { "$done,no_line_counts" }
 }
 
-# Your address as a literal (-F), inside <> so it cannot also match a display
-# name or a longer address that contains yours. Co-authored commits need a
-# SECOND pass: -F would make the ".*" in --grep literal, so they cannot share a
-# command - and without them a fifth of your work is missing in squash repos.
-$esc = [regex]::Escape($Email)
-$co = @(& git @G log -E --grep="^Co-authored-by:.*<$esc>" --format=%h $range)
+# Your addresses as literals (-F), inside <> so one cannot also match a display
+# name or a longer address that contains it. Co-authored commits need a SECOND
+# pass: -F would make the ".*" in --grep literal, so they cannot share a command
+# - and without them a fifth of your work is missing in squash repos.
+# Repeated --grep is ORed by git; --all-match would AND them and match nothing.
+# Measured on this project: 253 + 0 = 253, so the set is the union with no
+# commit counted twice. Repeated --author is ORed the same way: 284 + 22 = 306,
+# this project's whole history and not one commit more.
+$greps = [string[]]@($addrs | ForEach-Object { '--grep=^Co-authored-by:.*<' + [regex]::Escape($_) + '>' })
+$auths = [string[]]@($addrs | ForEach-Object { '--author=<' + $_ + '>' })
+# An EMPTY filter list is not a narrow query, it is NO query: git log with no
+# --grep and no --author matches EVERY commit, which would publish colleagues'
+# hashes at exit 0. Cannot happen by construction today; asserted anyway.
+if ($greps.Count -eq 0 -or $auths.Count -eq 0) {
+  Stop-Probe @("export.ps1: internal error - no author filter was built.")
+}
+$co = @(& git @G log -E @greps --format=%h $range)
 # %x01 prefixes every commit header. Without it the header is told apart by
 # SHAPE, and in --name-only mode every row is a bare path - so a file named
 # `deadbeef|2099-12-31` is read as a commit, forging a row and swallowing the
 # real one. A control byte cannot appear in a path here: git C-quotes any path
 # containing one, whatever core.quotepath says.
-$stream = @(& git @G log -F --author="<$Email>" @mode --date=short --pretty='%x01%h|%ad' $range)
+$stream = @(& git @G log -F @auths @mode --date=short --pretty='%x01%h|%ad' $range)
 if ($co.Count) { $stream += @(& git @G log --no-walk @mode --date=short --pretty='%x01%h|%ad' $co) }
 
 $ord = [System.Collections.Generic.List[string]]::new()
@@ -194,11 +237,12 @@ $E = [string[]]@($ec.Keys | ForEach-Object { $k = $_; $p = $k.Split(',')
 [Array]::Sort($E, [System.Comparison[string]] {
   param($a, $b); $x = $a.Split(','); $y = $b.Split(',')
   $r = [string]::CompareOrdinal($x[0], $y[0]); if ($r -ne 0) { $r } else { [string]::CompareOrdinal($x[1], $y[1]) } })
-$MG = [string[]]@(& git @G log -F --author="<$Email>" --merges --format=%h $range)
+$MG = [string[]]@(& git @G log -F @auths --merges --format=%h $range)
 [Array]::Sort($MG, [StringComparer]::Ordinal)
 $CO = [string[]]@($co); [Array]::Sort($CO, [StringComparer]::Ordinal)
-# Both cheap: no --numstat, so no blob access and no second full walk.
-$names = @(& git @G log -F --author="<$Email>" --format=%aN $range | Sort-Object -Unique).Count
+# One [emails] row per ADDRESS - per address is the point, while every section
+# above is the union. Mixing the two reproduces F2, the 10.3% gap the format doc
+# measures between the number recon showed you and the number you handed over.
 # The count you AUTHORED - the same number recon showed when you picked this
 # address. Co-authored commits were authored by someone else: they are carried
 # in [commits] and named in [coauthored], and deliberately do not inflate this
@@ -212,13 +256,27 @@ $names = @(& git @G log -F --author="<$Email>" --format=%aN $range | Sort-Object
 # count is the number this row has to report anyway. It matches export.sh, which
 # has to produce the identical document. Comparing two numbers taken from the
 # same broken walk would not have caught this: both come out equally wrong.
-$authList = Read-Git @($G + @('rev-list', '--count', '-F', "--author=<$Email>", $range))
-if ($null -eq $authList) {
-  Stop-Probe @("export.ps1: this repository's history could not be read to the end (git's message is above).",
-    "  The clone looks damaged or incomplete. Nothing was written and no partial",
-    "  document was produced; a fresh clone of the same repository should work.")
+$rows = [System.Collections.Generic.List[string]]::new()
+foreach ($addr in $addrs) {
+  $authList = Read-Git @($G + @('rev-list', '--count', '-F', "--author=<$addr>", $range))
+  if ($null -eq $authList) {
+    Stop-Probe @("export.ps1: this repository's history could not be read to the end (git's message is above).",
+      "  The clone looks damaged or incomplete. Nothing was written and no partial",
+      "  document was produced; a fresh clone of the same repository should work.")
+  }
+  $auth = [int]($authList | Select-Object -First 1)
+  # Cheap: no --numstat, so no blob access and no second full walk.
+  $names = @(& git @G log -F "--author=<$addr>" --format=%aN $range | Sort-Object -Unique).Count
+  # Zero is a legal value in this column, so the row stays: dropping it would
+  # hide an address you named, and a measurement recorded as a healthy zero is
+  # this project's most expensive bug family. But zero here is nearly always a
+  # typo or the wrong repository, and only you can tell which - so it is said
+  # out loud on STDERR, never on stdout, because stdout is the document.
+  if ($auth -eq 0) {
+    [Console]::Error.WriteLine("export.ps1: warning: $addr authored no commits here - its row says 0.")
+  }
+  $rows.Add("$addr,$auth,$names")
 }
-$auth = [int]($authList | Select-Object -First 1)
 
 $out = "# devproven-export v1${nl}generator: script-export${nl}generated_at: " +
        (Get-Date).ToUniversalTime().ToString('yyyy-MM-ddTHH:mm:ssZ', $iso) + $nl
@@ -241,7 +299,7 @@ if ($C.Count) { $out += 'first_commit=' + $C[-1].Split(',')[1] + $nl + 'last_com
 
 # One row per ADDRESS. `git shortlog` groups by name+email, so a developer who
 # changed their user.name is several rows there but one person here.
-$out += "${nl}[emails]${nl}$Email,$auth,$names$nl"
+$out += "${nl}[emails]${nl}" + ($rows -join $nl) + $nl
 if ($C.Count)  { $out += "${nl}[commits]${nl}" + ($C -join $nl) + $nl }
 # A zero-row commit is not necessarily a merge - an empty release commit looks
 # identical - so merges are listed explicitly rather than inferred.

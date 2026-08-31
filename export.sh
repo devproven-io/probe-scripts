@@ -1,7 +1,11 @@
 #!/bin/sh
 # devproven export - phase 2. Prints YOUR git metadata as a readable document.
 #   Usage:  sh export.sh you@example.com > devproven-export.txt
+#           sh export.sh you@work.com you@personal.com  (several of YOUR own)
 #          Run it INSIDE the repo you report on, from its root or below.
+# Several addresses produce ONE document: [emails] gets a row each, every other
+# section is their union with each commit counted once. Name only addresses that
+# are yours - a colleague's would claim their work as yours.
 # It writes no file, opens no connection, and sends nothing anywhere. Read the
 # output before you send it to anyone; every line of it is meant to be legible.
 # EMITS: commit hashes, dates, and per-file-type line counts, per month.
@@ -9,13 +13,40 @@
 # ONE NUANCE, stated because it is real: the FILE TYPE is the text after the
 # last dot, up to 16 characters. A file named `.env.prod_db_key` therefore
 # contributes `prod_db_key`. Normal extensions (cs, ts, md) carry nothing else.
-set -eu
-EMAIL="${1:?usage: sh export.sh <your-email>}"
+# -f as well as -eu. The address list below is expanded UNQUOTED (POSIX sh has
+# no arrays), and expansion is two steps, not one: word splitting AND pathname
+# expansion. Splitting was guarded by rejecting whitespace; globbing was not,
+# and the grammar accepts * ? [ ] and /. Measured: `export.sh '*@corp.com'`
+# emitted two working-tree FILE NAMES as [emails] rows - into a document whose
+# header promises it never emits paths - and a / in the pattern walks out of
+# the repository, making it a directory listing of the reader's machine. The
+# substituted words are never re-validated, so the value checked is not the
+# value used. Neither script globs on purpose, so this is free.
+#
+# ONE CASE THIS CANNOT REACH, stated because it is real and NOT fixed here. On
+# Windows, when a NATIVE parent process launches an MSYS/Cygwin sh, argv is
+# rebuilt from a command LINE and the MSYS runtime expands a glob matching files
+# in the working directory BEFORE the first line of this script runs. Every check
+# below is downstream of that and never sees the pattern. Measured to behave
+# identically in the single-address version that predates this line, so it is a
+# property of the platform, not of multi-address support. It needs all three of:
+# a native launcher, this script called directly instead of through devproven.sh,
+# and a cwd containing matching names. Through the wrapper - the documented way -
+# sh launches sh, argv passes intact, and the check fires.
+set -euf
+[ $# -ge 1 ] || { echo "usage: sh export.sh <your-email> [more-of-your-own...]" >&2; exit 2; }
 AWK="${DEVPROVEN_AWK:-awk}"                    # test hook; plain `awk` for you
-# The address is spliced into git arguments AND into a comma-separated row, so
-# it is checked against the format's own email grammar before either. This
-# rejects an argument that starts with "-" (git would read it as a flag), and
-# one carrying a comma or a quote (it would forge a row or split a command).
+# EVERY address is checked BEFORE any git command runs. Validating one, walking
+# the history, then rejecting the next would print a partial document about
+# whichever addresses came first - and stdout is defined as "the text you paste
+# back", so half a document is worse than none.
+# Each is spliced into git arguments AND into a comma-separated row, so it is
+# checked against the format's own email grammar, which rejects whitespace, a
+# comma and angle brackets - a comma would forge a row, and <> would let a
+# display name ride along. It does NOT reject a leading dash or a quote,
+# though this comment claimed it did until 2026-08-31; those are refused by
+# the two explicit checks below, and the claim is corrected here because a
+# defense credited to the wrong line is what makes the next refactor unsafe.
 # ONE LINE, checked before the grammar: `grep -E` is LINE-ORIENTED and succeeds if
 # ANY line matches, so `^...$` does not mean "the whole value". Measured: an
 # address with a trailing newline passed this check and reached
@@ -23,11 +54,31 @@ AWK="${DEVPROVEN_AWK:-awk}"                    # test hook; plain `awk` for you
 # colleagues' hashes and dates on stdout, and an [emails] row claiming their work,
 # at exit 0. wc -l counts newlines in the value itself, so leading, trailing and
 # embedded are all caught. Tabs and spaces the grammar below already rejects.
-[ "$(printf '%s' "$EMAIL" | wc -l)" -eq 0 ] \
-  || { echo "export.sh: an address may not contain a line break: $EMAIL" >&2; exit 2; }
-printf '%s' "$EMAIL" | grep -qE '^[^[:space:],<>@]+@[^[:space:],<>@]+\.[^[:space:],<>@]+$' \
-  && [ "${#EMAIL}" -le 254 ] \
-  || { echo "export.sh: not a plain email address: $EMAIL" >&2; exit 2; }
+for ADDR in "$@"; do
+  [ "$(printf '%s' "$ADDR" | wc -l)" -eq 0 ] \
+    || { echo "export.sh: an address may not contain a line break: $ADDR" >&2; exit 2; }
+  printf '%s' "$ADDR" | grep -qE '^[^[:space:],<>@]+@[^[:space:],<>@]+\.[^[:space:],<>@]+$' \
+    && [ "${#ADDR}" -le 254 ] \
+    || { echo "export.sh: not a plain email address: $ADDR" >&2; exit 2; }
+  # The grammar above accepts these, and the comment used to claim it did not.
+  # Belt to `set -f`'s braces: an address is a plain address, so a shell or
+  # glob metacharacter in one is a mistake or an attack, never a name. A
+  # LEADING DASH is refused separately because it is the one shape that
+  # becomes an OPTION rather than a value if a future call site ever passes
+  # the address on its own instead of inside --author=<...>.
+  case $ADDR in
+    -*) echo "export.sh: an address may not start with a dash: $ADDR" >&2; exit 2 ;;
+  esac
+  printf '%s' "$ADDR" | LC_ALL=C grep -q '[][*?/\\`$;|&(){}]' \
+    && { echo "export.sh: an address may not contain a shell or glob character: $ADDR" >&2
+         exit 2; } || true
+done
+# Deduplicated and sorted once, here: [emails] rows are ordered by address
+# ascending (format section 8 rule 5), and naming the same address twice must
+# not make two rows or double a count. The unquoted expansions below are safe
+# BECAUSE of the grammar above - it rejects every whitespace character, so no
+# value can split into two words.
+EMAILS=$(printf '%s\n' "$@" | LC_ALL=C sort -u)
 # Pinned because a company .gitconfig changes these numbers silently:
 # diff.renames=false shifts volume 10-14%, log.showSignature=true prints "gpg:"
 # lines into the output and runs 69x slower.
@@ -80,19 +131,38 @@ if [ -n "$(git config --get-regexp '^remote\..*\.promisor$' || true)" ]; then
   [ "$DONE" = full ] && DONE=no_line_counts || DONE="$DONE,no_line_counts"
 fi
 
-# Your address as a literal (-F), inside <> so it cannot also match a display
-# name or a longer address that contains yours. Co-authored commits need a
-# SECOND pass: -F would make the ".*" in --grep literal, so they cannot share a
-# command - and without them a fifth of your work is missing in squash repos.
-ESC=$(printf '%s' "$EMAIL" | sed 's/[][\\.^$*+?(){}|]/\\&/g')
-CO=$($GIT log -E --grep="^Co-authored-by:.*<$ESC>" --format=%h $RANGE || true)
+# Your addresses as literals (-F), inside <> so one cannot also match a display
+# name or a longer address that contains it. Co-authored commits need a SECOND
+# pass: -F would make the ".*" in --grep literal, so they cannot share a command
+# - and without them a fifth of your work is missing in squash repos.
+# Repeated --grep is ORed by git; --all-match would AND them and match nothing.
+# Measured on this project: 253 + 0 = 253, so the set is the union with no
+# commit counted twice.
+set --
+for ADDR in $EMAILS; do
+  ESC=$(printf '%s' "$ADDR" | sed 's/[][\\.^$*+?(){}|]/\\&/g')
+  set -- "$@" --grep="^Co-authored-by:.*<$ESC>"
+done
+# An EMPTY filter list is not a narrow query, it is NO query: `git log -E` with
+# no --grep, and `git log -F` with no --author, both match EVERY commit - so an
+# empty list would publish colleagues' hashes and dates and report an empty
+# [emails] section, at exit 0. The list cannot be empty by construction today;
+# this asserts it rather than trusting the construction to stay that way.
+[ $# -gt 0 ] || fail "export.sh: internal error - no co-author filter was built."
+CO=$($GIT log -E "$@" --format=%h $RANGE || true)
+# Positional parameters are the only list POSIX sh has, so they are rebuilt for
+# the author-filtered walks below. Repeated --author is ORed the same way:
+# measured 284 + 22 = 306, this project's whole history and not one commit more.
+set --
+for ADDR in $EMAILS; do set -- "$@" --author="<$ADDR>"; done
+[ $# -gt 0 ] || fail "export.sh: internal error - no author filter was built."
 
 # %x01 prefixes every commit header. Without it the header is told apart by
 # SHAPE, and in --name-only mode every row is a bare path - so a file named
 # `deadbeef|2099-12-31` is read as a commit, forging a row and swallowing the
 # real one. A control byte cannot appear in a path here: git C-quotes any path
 # containing one, whatever core.quotepath says.
-R=$({ $GIT log -F --author="<$EMAIL>" $MODE --date=short --pretty='%x01%h|%ad' "$RANGE"
+R=$({ $GIT log -F "$@" $MODE --date=short --pretty='%x01%h|%ad' "$RANGE"
       [ -n "$CO" ] && $GIT log --no-walk $MODE --date=short --pretty='%x01%h|%ad' $CO || true
     } | $AWK -v nl="$NL" '
 function num(v) { return nl ? "" : v + 0 }            # empty = NOT MEASURED, never 0
@@ -131,9 +201,10 @@ END { for (i = 1; i <= n; i++) { c = ord[i]
 # your machine than on ours, and the two files would stop matching.
 C=$(printf '%s\n' "$R" | sed -n 's/^C|//p' | LC_ALL=C sort -t, -k2,2r -k1,1)
 E=$(printf '%s\n' "$R" | sed -n 's/^E|//p' | LC_ALL=C sort -t, -k1,1 -k2,2)
-MG=$($GIT log -F --author="<$EMAIL>" --merges --format=%h $RANGE | LC_ALL=C sort || true)
-# Both cheap: no --numstat, so no blob access and no second full walk.
-NAMES=$($GIT log -F --author="<$EMAIL>" --format=%aN $RANGE | LC_ALL=C sort -u | grep -c . || true)
+MG=$($GIT log -F "$@" --merges --format=%h $RANGE | LC_ALL=C sort || true)
+# One [emails] row per ADDRESS - per address is the point, while every section
+# above is the union. Mixing the two reproduces F2, the 10.3% gap the format doc
+# measures between the number recon showed you and the number you handed over.
 # The count you AUTHORED - the same number recon showed when you picked this
 # address. Co-authored commits were authored by someone else: they are carried
 # in [commits] and named in [coauthored], and deliberately do not inflate this
@@ -150,10 +221,23 @@ NAMES=$($GIT log -F --author="<$EMAIL>" --format=%aN $RANGE | LC_ALL=C sort -u |
 # the piped `log | grep -c` rather than sitting beside it. Comparing two numbers
 # taken from the same broken walk would not have caught this: both come out
 # equally wrong and agree with each other.
-AUTH=$($GIT rev-list --count -F --author="<$EMAIL>" $RANGE) || fail \
-  "export.sh: this repository's history could not be read to the end (git's message is above)." \
-  "  The clone looks damaged or incomplete. Nothing was written and no partial" \
-  "  document was produced; a fresh clone of the same repository should work."
+ROWS=
+for ADDR in $EMAILS; do
+  ACNT=$($GIT rev-list --count -F --author="<$ADDR>" $RANGE) || fail \
+    "export.sh: this repository's history could not be read to the end (git's message is above)." \
+    "  The clone looks damaged or incomplete. Nothing was written and no partial" \
+    "  document was produced; a fresh clone of the same repository should work."
+  # Cheap: no --numstat, so no blob access and no second full walk.
+  NCNT=$($GIT log -F --author="<$ADDR>" --format=%aN $RANGE | LC_ALL=C sort -u | grep -c . || true)
+  # Zero is a legal value in this column, so the row stays: dropping it would
+  # hide an address you named, and a measurement recorded as a healthy zero is
+  # this project's most expensive bug family. But zero here is nearly always a
+  # typo or the wrong repository, and only you can tell which - so it is said
+  # out loud on STDERR, never on stdout, because stdout is the document.
+  [ "$ACNT" -eq 0 ] && echo "export.sh: warning: $ADDR authored no commits here - its row says 0." >&2 || true
+  ROWS="$ROWS$ADDR,$ACNT,$NCNT
+"
+done
 
 printf '# devproven-export v1\ngenerator: script-export\ngenerated_at: %s\n' \
   "$(date -u +%Y-%m-%dT%H:%M:%SZ)"
@@ -176,8 +260,9 @@ printf 'head=%s\n' "$($GIT rev-parse --short=12 HEAD)"
   "$(printf '%s\n' "$C" | tail -1 | cut -d, -f2)" "$(printf '%s\n' "$C" | head -1 | cut -d, -f2)" || true
 
 # One row per ADDRESS. `git shortlog` groups by name+email, so a developer who
-# changed their user.name is several rows there but one person here.
-printf '\n[emails]\n%s,%s,%s\n' "$EMAIL" "$AUTH" "$NAMES"
+# changed their user.name is several rows there but one person here. ROWS already
+# ends in a newline, hence %s and not %s\n.
+printf '\n[emails]\n%s' "$ROWS"
 [ -n "$C" ]  && printf '\n[commits]\n%s\n' "$C" || true
 # A zero-row commit is not necessarily a merge - an empty release commit looks
 # identical - so merges are listed explicitly rather than inferred.
